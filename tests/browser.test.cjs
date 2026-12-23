@@ -14,6 +14,7 @@ before(async()=>{
 after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
 async function open(config=null,viewport={width:1440,height:1050}){
   const context=await browser.newContext({viewport,acceptDownloads:true});const page=await context.newPage();page.errors=[];page.on('pageerror',err=>page.errors.push(err.message));
+  if(!config)await page.addInitScript(()=>{window.SpeakingStudioRuntime={};});
   if(config)await page.addInitScript(config=>{
     const data=new Map(),log=[],state={starts:0,stops:0,coachCalls:0,aborts:0,gesture:[],options:null,log};window.__mock=state;
     if(config.account){data.set('data/users/test-user/settings/preferences',{prep:0,fillerMode:'unknown',micChecked:false,weights:{pace:25,tics:20,sentence:20,opening:20,variety:15},teamOptIn:false,theme:'system'});}
@@ -91,4 +92,60 @@ test('timer finishes a voice pressure take and includes the final settled phrase
 });
 test('prep countdown never starts the microphone without a second click',async()=>{
   const {page,context}=await open({voice:true});await page.clock.install();await page.locator('[data-action="prepare"]').click();await page.clock.runFor(15200);await page.locator('[data-action="start"]').waitFor();assert.equal(await page.evaluate(()=>__mock.starts),0);await page.locator('[data-action="start"]').click();assert.deepEqual(await page.evaluate(()=>__mock.gesture),[true]);await page.locator('[data-action="cancel-take"]').click();assert.deepEqual(page.errors,[]);await context.close();
+});
+
+// Exercise the actual browser-runtime.js adapter. Only the browser/vendor boundaries are fixtures.
+async function openNative(config={}){
+  const context=await browser.newContext({viewport:{width:1440,height:1050}}),page=await context.newPage();page.errors=[];page.on('pageerror',e=>page.errors.push(e.message));
+  await page.addInitScript(config=>{
+    window.__native={starts:0,stops:0,gesture:[],instances:[]};
+    if(config.voice){
+      class Recognition{
+        constructor(){this.results=[];window.__native.instances.push(this);}
+        start(){__native.starts++;__native.gesture.push(navigator.userActivation.isActive);if(!config.delayedStart)queueMicrotask(()=>this.onstart?.());}
+        stop(){__native.stops++;queueMicrotask(()=>{if(!config.noLastWords){this.results.push(Object.assign([{transcript:'We need approval by Friday.'}],{isFinal:true}));this.onresult?.({resultIndex:this.results.length-1,results:this.results});}this.onend?.();});}
+        abort(){queueMicrotask(()=>this.onend?.());}
+      }
+      window.SpeechRecognition=Recognition;window.webkitSpeechRecognition=undefined;
+    }else{window.SpeechRecognition=undefined;window.webkitSpeechRecognition=undefined;}
+    window.__ai={calls:0,signIns:0,signInGesture:[],aborts:0,loads:0};
+  },config);
+  await page.route('https://js.puter.com/v2/',async route=>{
+    const fixture=function(config){
+      __ai.loads++;let signedIn=!!config.signedIn;
+      const reply={verdict:'Your recommendation is clear and specific.',strongest_line:'I recommend approval today.',fixes:['Give one concrete benefit.'],rewritten_opening:'Approve the revised design today to protect the programme.',beat_map:[],followups:['Who approves the design?','What changes if approval is delayed?','What is the cost impact?'],next_drill:'Repeat the answer in thirty seconds.',scores:{clarity:86,structure:80,concision:84,confidence:80}};
+      window.puter={auth:{isSignedIn:()=>signedIn,signIn(){__ai.signIns++;__ai.signInGesture.push(navigator.userActivation.isActive);if(config.cancelSignIn)return Promise.reject({error:'auth_window_closed'});signedIn=true;return Promise.resolve({});},async signOut(){signedIn=false;}},ai:{async chat(messages,options){__ai.calls++;__ai.lastRequest={messages,model:options.model,stream:options.stream,max_tokens:options.max_tokens,outputFormat:options.outputFormat,fallback:options.fallback};if(config.aiError)throw {code:config.aiError};if(config.slowAI)return new Promise((ok,no)=>options.signal.addEventListener('abort',()=>{__ai.aborts++;no(new DOMException('Stopped','AbortError'));}));return (async function*(){const text=JSON.stringify(reply);for(let i=0;i<text.length;i+=40){if(options.signal.aborted)throw new DOMException('Stopped','AbortError');yield {type:'text',text:text.slice(i,i+40)};await new Promise(resolve=>setTimeout(resolve,2));}})();}}};
+    };
+    await route.fulfill({contentType:'text/javascript',body:'('+fixture.toString()+')('+JSON.stringify(config)+');'});
+  });
+  await page.goto(url);await page.locator('[data-action="prepare"]').waitFor();return {page,context};
+}
+async function connectNativeCoach(page){
+  await page.locator('.topbar [data-page="settings"]').click();await page.locator('[data-action="ai-load"]').click();await page.locator('[data-action="ai-sign-in"]').waitFor();await page.locator('[data-action="ai-sign-in"]').click();await page.getByText('AI coach connected',{exact:true}).waitFor();
+  await page.locator('[data-page="practice"]').click();
+}
+test('native browser speech starts on click, settles final words, and offers manual AI coaching',async()=>{
+  const {page,context}=await openNative({voice:true});assert.equal(await page.locator('#capability-label').innerText(),'Microphone ready');await zeroPrep(page);await page.locator('[data-action="prepare"]').click();
+  await page.evaluate(()=>{const rec=__native.instances[0];rec.results=[Object.assign([{transcript:'I recommend approval today.'}],{isFinal:true})];rec.onresult({resultIndex:0,results:rec.results});});await page.locator('[data-action="finish"]').click();await page.locator('.score-ring').waitFor();await page.locator('summary').filter({hasText:'Read your full transcript'}).click();assert.match(await page.locator('.review-transcript').innerText(),/approval by Friday/);assert.deepEqual(await page.evaluate(()=>__native.gesture),[true]);assert.equal(await page.evaluate(()=>__native.stops),1);assert.equal(await page.evaluate(()=>__ai.calls),0);assert.equal(await page.locator('[data-action="ai-load"]').count(),1);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('browser recognition network failure preserves captured text in typed fallback',async()=>{
+  const {page,context}=await openNative({voice:true});await zeroPrep(page);await page.locator('[data-action="prepare"]').click();await page.evaluate(()=>{const rec=__native.instances[0];rec.onresult({resultIndex:0,results:[Object.assign([{transcript:'Keep these words.'}],{isFinal:true})]});rec.onerror({error:'network'});});assert.equal(await page.locator('#typed-transcript').inputValue(),'Keep these words.');assert.match(await page.locator('#notice').innerText(),/could not connect/);await page.locator('[data-action="finish"]').click();await page.locator('.score-ring').waitFor();assert.deepEqual(page.errors,[]);await context.close();
+});
+test('Puter sign-in is on a click gesture and transcripts are sent only on Get AI feedback',async()=>{
+  const {page,context}=await openNative();await connectNativeCoach(page);await typedTake(page);assert.equal(await page.evaluate(()=>__ai.calls),0);assert.deepEqual(await page.evaluate(()=>__ai.signInGesture),[true]);await page.locator('[data-action="get-coaching"]').click();await page.getByText('Your recommendation is clear and specific.',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>__ai.calls),1);const request=await page.evaluate(()=>__ai.lastRequest);assert.equal(request.model,'gpt-4.1-mini');assert.equal(request.fallback,false);assert.equal(request.outputFormat.strict,true);assert.match(request.messages[1].content,/I recommend the revised design/);assert.equal(request.outputFormat.schema.properties.scores.additionalProperties,false);await page.screenshot({path:path.join(output,'puter-coach-review.png'),fullPage:true});assert.deepEqual(page.errors,[]);await context.close();
+});
+test('cancelled Puter sign-in makes no model call and permits another sign-in click',async()=>{
+  const {page,context}=await openNative({cancelSignIn:true});await typedTake(page);await page.locator('[data-action="ai-load"]').click();await page.locator('[data-action="ai-sign-in"]').click();await page.getByText('Sign-in was cancelled.',{exact:false}).first().waitFor();assert.equal(await page.evaluate(()=>__ai.calls),0);assert.equal(await page.locator('[data-action="ai-sign-in"]').count(),1);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('Puter quota failure retains local metrics and does not auto retry',async()=>{
+  const {page,context}=await openNative({aiError:'insufficient_funds'});await connectNativeCoach(page);await typedTake(page);await page.locator('[data-action="get-coaching"]').click();await page.getByText('Your Puter AI allowance is exhausted.',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>__ai.calls),1);assert.equal(await page.locator('.score-ring').count(),1);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('Puter Stop cancels the underlying streamed request',async()=>{
+  const {page,context}=await openNative({slowAI:true});await connectNativeCoach(page);await typedTake(page);await page.locator('[data-action="get-coaching"]').click();await page.locator('[data-action="stop-coach"]').click();assert.equal(await page.evaluate(()=>__ai.aborts),1);assert.match(await page.locator('#coach-status').innerText(),/Coaching stopped/);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('speaking time waits for browser permission and listening to begin',async()=>{
+  const {page,context}=await openNative({voice:true,delayedStart:true});await page.clock.install();await zeroPrep(page);await page.locator('[data-action="prepare"]').click();await page.clock.runFor(5000);assert.equal(await page.locator('#clock').innerText(),'1:00');await page.evaluate(()=>__native.instances[0].onstart());await page.clock.runFor(1000);assert.equal(await page.locator('#clock').innerText(),'1:00');await page.locator('[data-action="cancel-take"]').click();assert.deepEqual(page.errors,[]);await context.close();
+});
+test('Puter setup, review and settings fit mobile widths',async()=>{
+  const {page,context}=await openNative();await page.setViewportSize({width:320,height:900});await typedTake(page);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.locator('.topbar [data-page="settings"]').click();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.screenshot({path:path.join(output,'puter-settings-mobile.png'),fullPage:true});assert.deepEqual(page.errors,[]);await context.close();
 });

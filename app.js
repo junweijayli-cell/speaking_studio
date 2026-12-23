@@ -108,7 +108,15 @@
   function activeScenario(){return [...D.scenarios,...S.custom].find(x=>x.id===S.scenarioId)||D.scenarios.find(x=>x.pack===S.pack)||D.scenarios[0];}
   function activeTarget(){return D.targets.find(x=>x.id===S.targetId)||D.targets[0];}
   function currentTitle(){return S.mode==='articulation'?activeTarget().title:S.mode==='pressure'?'Answer the follow-up':activeScenario().title;}
-  function inputNote(){return S.voice&&!S.typed?'Live dictation · text only. No audio is stored.':'Typed transcript · enter the duration of your spoken answer for useful pace estimates.';}
+  function inputNote(){return S.voice&&!S.typed?(S.runtime?.kind==='browser'?'Browser dictation may use your browser provider’s online speech service. This app keeps transcript text only.':'Live dictation · text only. No audio is stored.'):'Typed transcript · enter the duration of your spoken answer for useful pace estimates.';}
+  function manualCoach(){return S.runtime?.sample?.manual===true;}
+  function coachSetup(){
+    const coach=S.runtime?.sample;if(!coach?.manual)return '';
+    const status=coach.status,loading=['loading','signing_in'].includes(status),signedIn=status==='signed_in';
+    const action=status==='signed_out'?'ai-sign-in':signedIn?'ai-sign-out':'ai-load';
+    const label=status==='loading'?'Loading Puter…':status==='signing_in'?'Waiting for sign-in…':signedIn?'Disconnect Puter':status==='signed_out'?'Sign in to Puter':'Connect AI coach';
+    return `<div class="coach-connection"><p class="rail-tip">${signedIn?'Puter is connected.':'Use your Puter account for AI coaching. No API key or Claude account is required.'} Your transcript is sent to Puter and its AI provider only when you click <strong>Get AI feedback</strong>. Each user uses their own Puter allowance; additional usage may require payment to Puter.</p><div class="inline" style="margin-top:16px"><button class="button ${signedIn?'small':'primary'}" data-action="${action}" ${loading?'disabled':''}>${label}</button>${signedIn?'<span class="pill green">AI coach connected</span>':''}</div>${coach.message?`<p class="settings-note" role="status">${e(coach.message)}</p>`:''}</div>`;
+  }
   function privatePath(suffix){if(!S.user?.id)throw new Error('Private history requires an authenticated user.');return 'data/users/'+encodeURIComponent(S.user.id)+'/'+suffix;}
   function cloudReady(){return !!(S.db&&S.user);}
   function setHeader(){
@@ -167,6 +175,9 @@
   function coachView(){
     if(!S.runtime?.sample||!S.coachAllowed)return '';
     const t=S.review,c=t?.coach;
+    if(manualCoach()&&!c&&!S.coachBusy){
+      return `<section class="panel" style="margin-top:20px" id="coach-panel"><div class="coach-title"><div><span class="eyebrow">A SECOND PAIR OF EARS</span><h3 style="margin-top:8px">Your AI speaking coach</h3></div><span class="pill">Puter · GPT-4.1 mini</span></div>${coachSetup()}${S.coachMessage?`<p id="coach-status" class="coach-status" role="status" style="margin-top:16px">${e(S.coachMessage)}</p>`:''}${S.runtime.sample.status==='signed_in'&&t.metrics.words&&!t.coachRequested?'<button class="button primary" data-action="get-coaching" style="margin-top:20px">Get AI feedback</button>':''}${t.coachRequested&&!c?'<p class="settings-note">This take has already used its coach request. Start another take for fresh coaching.</p>':''}</section>`;
+    }
     return `<section class="panel" style="margin-top:20px" id="coach-panel"><div class="coach-title"><div><span class="eyebrow">A SECOND PAIR OF EARS</span><h3 style="margin-top:8px">Your AI speaking coach</h3></div>${S.coachBusy?'<button class="button small" data-action="stop-coach">Stop</button>':'<span class="pill">AI feedback</span>'}</div>${c?`<p style="font-size:15px">${e(c.verdict)}</p><div class="coach-block"><h4>Your strongest line</h4><p>“${e(c.strongest_line)}”</p></div><div class="coach-block"><h4>Try these adjustments</h4><ol class="fix-list">${c.fixes.map(f=>`<li>${e(f)}</li>`).join('')}</ol></div><div class="coach-block"><h4>A sharper opening</h4><p>${e(c.rewritten_opening)}</p>${S.runtime?.tts?'<button class="text-button" data-action="read-opening">Hear this opening ▷</button>':''}</div>${t.mode==='framework'?`<div class="coach-block"><h4>Framework coverage</h4><p class="settings-note">Beat timing is the coach’s estimate from transcript delivery stamps. It is unavailable in typed mode.</p>${c.beat_map.map(b=>`<div class="feedback-callout"><strong>${e(b.beat)}</strong> · ${b.covered?'Covered':'Missing'} · order ${e(b.order??'—')} · ${t.input==='voice'&&t.segments.length>1&&Number.isFinite(b.seconds)?e(b.seconds)+'s estimated':'timing unavailable'}<br>${e(b.evidence||'')}</div>`).join('')}</div>`:''}<div class="coach-block"><h4>Coach ratings /100</h4><div class="tag-row">${Object.entries(c.scores).map(([k,v])=>`<span class="pill">${e(k)} ${e(v)}</span>`).join('')}</div></div><div class="coach-block"><h4>Your next drill</h4><p>${e(c.next_drill)}</p></div>`:`<div id="coach-status" class="coach-status" role="status">${e(S.coachStream||S.coachMessage||'Preparing your coach feedback…')}</div>`}</section>`;
   }
   function chart(takes,key,title,unit,min=0,max=null){
@@ -192,7 +203,17 @@
     $$('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===S.page));
     $('#mic-nav').classList.toggle('active',S.page==='mic');
     $('#main').innerHTML=S.page==='progress'?progress():S.page==='settings'?settings():S.page==='mic'?micView():S.page==='team'?team():practice();
+    if(S.page==='settings'&&manualCoach()){
+      const card=document.createElement('section');card.className='panel settings-card';card.innerHTML='<h3 style="margin-bottom:16px">AI coaching with Puter</h3>'+coachSetup();$('#main .stack').prepend(card);
+    }
+    if(S.page==='settings'&&S.runtime?.kind==='browser'){
+      const card=$$('#main .stack .panel').find(el=>el.querySelector('[data-action="mic-check"]'));
+      if(card){const note=document.createElement('p');note.className='settings-note';note.textContent='Microphone input uses your browser’s speech-recognition service, which may send audio to the browser provider. Chrome or Edge over HTTPS is recommended. This app keeps transcript text only.';card.appendChild(note);
+        if(S.runtime.dictation){const label=document.createElement('label');label.style.marginTop='18px';label.innerHTML='Recognition accent<select id="speech-language"><option value="en-SG">English · Singapore</option><option value="en-GB">English · United Kingdom</option><option value="en-US">English · United States</option><option value="en-AU">English · Australia</option></select>';card.appendChild(label);$('#speech-language').value=S.runtime.dictation.language;}
+      }
+    }
     if(cloudReady())$('#main [data-action="clear-session"]')?.remove();
+    if(S.runtime?.kind==='browser'&&$('.right-rail > .capability-note'))$('.right-rail > .capability-note').textContent='◎ Your practice stays in this session. AI coaching connects through Puter; it does not enable cloud history.';
     if(S.teamRemovalPending&&['team','settings'].includes(S.page)){
       const pending=document.createElement('div');pending.className='notice-box';pending.innerHTML='Your previous team entry may still be visible. <button class="text-button" data-action="remove-team">Retry removal →</button>';$('#main').prepend(pending);
     }
@@ -206,6 +227,7 @@
     }
     setHeader();
     if(S.page==='practice'&&S.machine.state==='speaking'&&S.take?.input==='voice')updateTranscript();
+    if(S.page==='practice'&&S.machine.state==='speaking'&&S.take?.input==='typed'&&S.take.transcript&&$('#typed-transcript'))$('#typed-transcript').value=S.take.transcript;
   }
   function applyTheme(){if(S.settings.theme==='system')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=S.settings.theme;}
   function clearTimer(){clearInterval(S.interval);S.interval=null;}
@@ -230,11 +252,11 @@
     S.machine.move('prep');S.prepRemaining=prep;const start=performance.now();render();
     S.interval=setInterval(()=>{S.prepRemaining=Math.max(0,Math.ceil(prep-(performance.now()-start)/1000));const el=$('#prep-count');if(el)el.textContent=S.prepRemaining;if(S.prepRemaining===0){clearTimer();if(S.take.input==='voice'){S.ready=true;render();}else startTake();}},150);
   }
-  function stateLabel(state){const value=typeof state==='string'?state:state?.state;if(S.take)S.take.micState=value;const el=$('#speaking-status');if(el)el.textContent=value==='listening'||value==='recording'?'LISTENING · YOUR FLOOR':value==='starting'?'CONNECTING MICROPHONE':value==='stopping'?'SETTLING YOUR LAST WORDS':value==='idle'||value==='stopped'?'MICROPHONE STOPPED':'LIVE TRANSCRIPT';}
+  function stateLabel(state){const value=typeof state==='string'?state:state?.state;if(S.take){S.take.micState=value;if(S.runtime?.kind==='browser'&&!S.take.voiceStarted&&['listening','recording'].includes(value)){S.take.voiceStarted=true;S.take.startedAt=performance.now();}}const el=$('#speaking-status');if(el)el.textContent=value==='listening'||value==='recording'?'LISTENING · YOUR FLOOR':value==='starting'?'CONNECTING MICROPHONE':value==='stopping'?'SETTLING YOUR LAST WORDS':value==='idle'||value==='stopped'?'MICROPHONE STOPPED':'LIVE TRANSCRIPT';}
   function transcriptPayload(value){return typeof value==='string'?value:String(value?.text??value?.transcript??'');}
   function voiceError(error,mic=false){
     const code=error?.code||error?.name||'unavailable';S.voice=false;S.typed=true;
-    const message=code==='not_granted'||code==='NotAllowedError'?'Microphone permission was declined. Typed practice is ready; this session will not ask again.':code==='no_gesture'?'The host needs a direct click to start the microphone. Typed practice is ready.':'Live dictation could not start. Typed practice is ready.';
+    const message=code==='not_granted'||code==='NotAllowedError'?'Microphone permission was declined. Typed practice is ready; this session will not ask again.':code==='no_gesture'?'The host needs a direct click to start the microphone. Typed practice is ready.':code==='speech_network'||code==='speech_service'?'The browser’s recognition service could not connect. Try Chrome or Edge with an internet connection. Your settled words are kept in typed mode.':code==='audio_capture'?'No working microphone was found. Check your device input; typed practice is ready.':'Speech recognition stopped or could not start. Your settled words are kept in typed mode.';
     if(mic){S.mic=false;clearTimer();S.micRaw=S.micRaw||'';}
     else if(S.take&&S.machine.state==='speaking'){S.take.input='typed';S.take.manualDuration=S.take.budget;}
     render();notice(message);
@@ -245,7 +267,7 @@
     // Keep start() on the originating click stack: no await, timers or permission probe before it.
     let promise;
     if(t.input==='voice'){
-      try{promise=S.runtime.dictation.start({onState:stateLabel,onPartial:v=>{if(S.take!==t)return;t.partial=transcriptPayload(v);updateTranscript();},onFinal:v=>{if(S.take!==t)return;const text=transcriptPayload(v);if(!text)return;t.segments.push({text,at:performance.now()-t.startedAt});t.transcript+=(t.transcript?' ':'')+text;t.partial='';updateTranscript();}});}catch(err){voiceError(err);}
+      try{promise=S.runtime.dictation.start({onState:stateLabel,onError:err=>{if(S.take===t&&!t.finishing)voiceError(err);},onPartial:v=>{if(S.take!==t)return;t.partial=transcriptPayload(v);updateTranscript();},onFinal:v=>{if(S.take!==t)return;const text=transcriptPayload(v);if(!text)return;t.segments.push({text,at:performance.now()-t.startedAt});t.transcript+=(t.transcript?' ':'')+text;t.partial='';updateTranscript();}});}catch(err){voiceError(err);}
     }
     render();if(t.input==='voice'&&t.micState)stateLabel(t.micState);if(promise)Promise.resolve(promise).catch(err=>{if(S.take===t)voiceError(err);});
     t.readyToFinish=true;
@@ -257,6 +279,7 @@
   }
   function tick(){
     const t=S.take;if(!t||S.machine.state!=='speaking')return;
+    if(t.input==='voice'&&S.runtime?.kind==='browser'&&!t.voiceStarted)return;
     S.elapsed=(performance.now()-t.startedAt)/1000;
     const remaining=Math.max(0,t.budget-S.elapsed),clock=$('#clock'),fill=$('#timer-fill');if(clock)clock.textContent=fmt(Math.ceil(remaining));if(fill)fill.style.width=remaining/t.budget*100+'%';
     const text=t.input==='voice'?t.transcript:$('#typed-transcript')?.value||'';
@@ -288,7 +311,7 @@
     delete t.startedAt;delete t.finishing;delete t.readyToFinish;delete t.partial;
     S.review=t;S.machine.move('review');S.takes.push(t);S.take=null;
     t.saveNote=cloudReady()?'Saving to your private history…':'Session only. Export your results before closing or reloading.';
-    render();saveTake(t);if(t.metrics.words)runCoach(t);
+    render();saveTake(t);if(t.metrics.words&&!manualCoach())runCoach(t);
   }
   async function cancelTake(){const t=S.take;if(t?.finishing){notice('Your last words are still settling.');return;}if(t)t.finishing=true;clearTimer();if(t?.input==='voice'){try{await stopDictation();}catch{notice('The host could not confirm microphone stop.');}}resetBrief();render();}
   function saveTake(t){
@@ -308,6 +331,7 @@
   }
   async function runCoach(t){
     if(!S.runtime?.sample?.json||!S.coachAllowed||t.coachRequested)return;
+    if(manualCoach()&&S.runtime.sample.status!=='signed_in'){notice('Connect your Puter account before requesting AI feedback.');return;}
     t.coachRequested=true;S.coachAbort=new AbortController();const controller=S.coachAbort;S.coachBusy=true;S.coachMessage='Reading your answer. One useful next step is on its way.';S.coachStream='';render();
     const context={mode:t.mode,scenario:t.scenario,question:t.question,framework:t.mode==='framework'?D.frameworks[t.framework]:null,transcript:t.transcript,metrics:t.metrics,segments:t.segments,input:t.input,duration:t.duration};
     try{
@@ -319,6 +343,8 @@
       if(controller.signal.aborted||code==='AbortError')S.coachMessage='Coaching stopped. Your local feedback is ready.';
       else if(['not_granted','sampling_disabled'].includes(code)){S.coachAllowed=false;notice('AI coaching is unavailable for this session. Your local feedback and drills are ready.');}
       else if(code==='rate_limited')S.coachMessage='The coach is rate limited. Wait before a future take; no automatic retry will be made.';
+      else if(['quota_exceeded','coach_timeout','invalid_response'].includes(code))S.coachMessage=err.message;
+      else if(code==='sign_in_required'){S.runtime.sample.status='signed_out';S.coachMessage='Your Puter sign-in expired. Sign in again before requesting coaching on a new take.';}
       else if(code==='unavailable'||code==='not_supported')S.coachMessage='AI coaching is unavailable. Your local feedback is ready.';
       else S.coachMessage='The coach did not return usable feedback. Your local feedback is ready; no automatic retry was made.';
     }finally{if(S.coachAbort===controller){S.coachBusy=false;S.coachAbort=null;S.coachStream='';if(S.page==='practice'&&S.review===t)render();}}
@@ -329,10 +355,10 @@
   }
   function micStart(){
     if(!S.voice||S.mic)return;
-    S.mic=true;S.micRaw='';S.micParts=[];S.micPartial='';S.micStartAt=performance.now();S.elapsed=0;
+    S.mic=true;S.micListening=false;S.micRaw='';S.micParts=[];S.micPartial='';S.micStartAt=performance.now();S.elapsed=0;
     const output=()=>{S.micRaw=S.micParts.join(' ')+(S.micPartial?' '+S.micPartial:'');if($('#mic-raw'))$('#mic-raw').textContent=S.micRaw;};
-    try{const p=S.runtime.dictation.start({onState:()=>{},onPartial:v=>{if(!S.mic)return;S.micPartial=transcriptPayload(v);output();},onFinal:v=>{if(!S.mic)return;S.micParts.push(transcriptPayload(v));S.micPartial='';output();}});Promise.resolve(p).catch(err=>voiceError(err,true));}catch(err){voiceError(err,true);return;}
-    render();S.interval=setInterval(()=>{S.elapsed=(performance.now()-S.micStartAt)/1000;if($('#mic-clock'))$('#mic-clock').textContent=fmt(Math.ceil(20-S.elapsed));if(S.elapsed>=20)micStop();},150);
+    try{const p=S.runtime.dictation.start({onState:state=>{if(S.runtime?.kind==='browser'&&(state==='listening'||state==='recording')&&!S.micListening){S.micListening=true;S.micStartAt=performance.now();}},onError:err=>voiceError(err,true),onPartial:v=>{if(!S.mic)return;S.micPartial=transcriptPayload(v);output();},onFinal:v=>{if(!S.mic)return;S.micParts.push(transcriptPayload(v));S.micPartial='';output();}});Promise.resolve(p).catch(err=>voiceError(err,true));}catch(err){voiceError(err,true);return;}
+    render();S.interval=setInterval(()=>{if(S.runtime?.kind==='browser'&&!S.micListening)return;S.elapsed=(performance.now()-S.micStartAt)/1000;if($('#mic-clock'))$('#mic-clock').textContent=fmt(Math.ceil(20-S.elapsed));if(S.elapsed>=20)micStop();},150);
   }
   async function micStop(){if(!S.mic||S.micStopping)return;S.micStopping=true;clearTimer();try{await stopDictation();}catch{notice('The host could not confirm microphone stop.');}S.mic=false;S.micStopping=false;S.micRaw=S.micParts.join(' ');render();}
   async function saveSettings(){if(!cloudReady())return;try{await S.db.set(privatePath('settings/preferences'),S.settings);await S.db.set(privatePath('settings/prompts'),{prompts:S.custom});}catch{notice('Settings could not be saved. They still apply in this session.');}}
@@ -401,6 +427,10 @@
     else if(action==='mic-start')micStart();
     else if(action==='mic-stop')micStop();
     else if(action==='stop-coach'){stopCoach();render();}
+    else if(action==='ai-load'){S.runtime.sample.load().catch(err=>notice(err.message));}
+    else if(action==='ai-sign-in'){S.runtime.sample.connect().catch(err=>notice(err.message));}
+    else if(action==='ai-sign-out'){stopCoach();S.runtime.sample.disconnect().catch(()=>notice('Puter could not be disconnected. Please try again.'));}
+    else if(action==='get-coaching'){if(S.review&&!S.coachBusy)runCoach(S.review);}
     else if(action==='export')exportHistory();
     else if(action==='route-drill'){const route=weakest(S.takes);resetBrief();S.mode=route.mode;S.page='practice';render();}
     else if(action==='reset-weights'){S.settings.weights={...D.defaultWeights};saveSettings();render();notice('Default weights restored for future takes.');}
@@ -419,6 +449,7 @@
     else if(el.id==='typed-toggle'){S.typed=el.checked;setHeader();render();}
     else if(el.id==='theme-select'){S.settings.theme=el.value;applyTheme();saveSettings();}
     else if(el.id==='team-optin')toggleTeam(el.checked);
+    else if(el.id==='speech-language'){S.runtime?.dictation?.setLanguage(el.value);notice('Recognition accent updated for the next take.');}
   });
   document.addEventListener('keydown',event=>{
     const tab=event.target.closest('[data-mode]');if(!tab||!['ArrowRight','ArrowLeft','Home','End'].includes(event.key))return;
@@ -438,8 +469,9 @@
     prompt.duration=Number(form.get('duration'));S.custom.push(prompt);S.pack='custom';S.scenarioId=prompt.id;S.mode='scenario';S.page='practice';resetBrief();saveSettings();$('#custom-dialog').close();event.target.reset();render();notice(cloudReady()?'Prompt saved to your private account.':'Prompt saved for this session.');
   });
   window.addEventListener('beforeunload',()=>{stopCoach();stopSpeech();if(S.machine.state==='speaking'||S.mic)try{Promise.resolve(S.runtime?.dictation?.stop?.()).catch(()=>{});}catch{}});
+  window.addEventListener('studio-coach-state',()=>{if(S.machine.state!=='speaking'&&S.machine.state!=='prep'&&!S.mic)render();});
   async function initialise(){
-    // Explicit bridge only. The native host SDK must be bound by the publisher; do not guess globals.
+    // browser-runtime.js supplies browser speech and Puter; an explicit host bridge can override it.
     const runtime=root.SpeakingStudioRuntime||null;S.runtime=runtime;
     S.voice=!!(runtime?.dictation&&typeof runtime.dictation.start==='function'&&typeof runtime.dictation.stop==='function');S.typed=!S.voice;
     S.coachAllowed=!!runtime?.sample?.json;

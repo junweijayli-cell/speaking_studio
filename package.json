@@ -1,12 +1,12 @@
 {
   "name": "speaking-studio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Workplace speaking practice with local metrics and an optional authenticated host bridge",
+  "description": "Workplace speaking practice with browser speech recognition, local metrics, and Puter AI coaching",
   "scripts": {
     "build": "node scripts/build.cjs",
     "start": "node scripts/serve.cjs",
-    "test": "node --test --test-isolation=none tests/core.test.cjs",
+    "test": "node --test --test-isolation=none tests/core.test.cjs tests/runtime.test.cjs",
     "test:browser": "node --test --test-isolation=none --test-concurrency=1 tests/browser.test.cjs"
   },
   "engines": { "node": ">=22.8" }

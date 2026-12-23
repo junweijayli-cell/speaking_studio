@@ -1,6 +1,8 @@
 # Host bridge contract
 
-The standalone app works without a bridge. To enable host capabilities, set `window.SpeakingStudioRuntime` before the deferred `app.js` script executes. Missing capabilities are `null` or omitted. These are **application-defined interfaces**, not a claim about Claude's native SDK signatures. Bind the real SDK after reading its current documentation in the authenticated publishing environment.
+The website now uses `browser-runtime.js` by default: browser speech recognition, speech synthesis, and manual Puter AI coaching. It runs on GitHub Pages without Claude. To substitute an authenticated host bridge, set `window.SpeakingStudioRuntime` before `browser-runtime.js` executes; an existing bridge is preserved. Missing capabilities are `null` or omitted. These are **application-defined interfaces**, not Claude's native SDK signatures.
+
+The browser coach has `manual: true`, so completing a take never automatically submits it. It supplies `load()`, synchronous-on-click `connect()`, `disconnect()`, and a readable `status` for onboarding. Its `json()` method maps the coach request to Puter's supported streaming and structured-output interfaces. Browser speech also supports `onError(error)` for failures after listening has started. The app remains compatible with the original host bridge below.
 
 ```typescript
 interface SpeakingStudioRuntime {

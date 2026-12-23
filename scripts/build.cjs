@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..');
 const destination=path.join(root,'docs');
-const files=['index.html','styles.css','app.js','scenarios.js'];
+const files=['index.html','styles.css','app.js','scenarios.js','browser-runtime.js'];
 fs.mkdirSync(destination,{recursive:true});
 for(const file of files)fs.copyFileSync(path.join(root,file),path.join(destination,file));
 fs.writeFileSync(path.join(destination,'.nojekyll'),'');
