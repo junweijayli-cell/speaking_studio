@@ -1,0 +1,94 @@
+'use strict';
+const {test,before,after}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {chromium}=require('playwright');
+const {createServer}=require('../scripts/serve.cjs');
+let browser,server,url;
+const output=path.join(__dirname,'output');
+before(async()=>{
+  fs.mkdirSync(output,{recursive:true});server=createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));url='http://127.0.0.1:'+server.address().port;
+  browser=await chromium.launch({channel:process.env.STUDIO_BROWSER||'msedge',headless:true});
+});
+after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
+async function open(config=null,viewport={width:1440,height:1050}){
+  const context=await browser.newContext({viewport,acceptDownloads:true});const page=await context.newPage();page.errors=[];page.on('pageerror',err=>page.errors.push(err.message));
+  if(config)await page.addInitScript(config=>{
+    const data=new Map(),log=[],state={starts:0,stops:0,coachCalls:0,aborts:0,gesture:[],options:null,log};window.__mock=state;
+    if(config.account){data.set('data/users/test-user/settings/preferences',{prep:0,fillerMode:'unknown',micChecked:false,weights:{pace:25,tics:20,sentence:20,opening:20,variety:15},teamOptIn:false,theme:'system'});}
+    const runtime={};
+    if(config.voice)runtime.dictation={start(options){state.starts++;state.gesture.push(navigator.userActivation.isActive);state.options=options;if(config.voiceError)return Promise.reject({code:config.voiceError});options.onState('listening');if(!config.noWords)options.onFinal('Um, I recommend the revised design.');return Promise.resolve();},async stop(){state.stops++;await new Promise(resolve=>setTimeout(resolve,15));if(!config.noWords)state.options.onFinal('Basically, we need approval by Friday.');state.options.onState('stopped');}};
+    if(config.coach)runtime.sample={json(options){state.coachCalls++;state.lastRequest={cache:options.cache,modelTier:options.modelTier,context:JSON.parse(options.prompt)};options.onText('Keep the decision at the front of your answer.');if(config.coachError)return Promise.reject({code:config.coachError});if(config.malformed)return Promise.resolve({verdict:'broken'});if(config.slow)return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>{state.aborts++;reject({name:'AbortError'});}));return Promise.resolve({verdict:'Your recommendation is easy to follow.',strongest_line:'I recommend the revised design.',fixes:['Name the decision owner.'],rewritten_opening:'Approve the revised design today to protect the programme.',beat_map:[{beat:'Point',covered:true,order:1,seconds:3,evidence:'The answer opens with a recommendation.'}],followups:['Who owns the approval?','What is the cost impact?','What happens if approval is delayed?'],next_drill:'Repeat the answer in thirty seconds.',scores:{clarity:80,structure:75,concision:82,confidence:78}});}};
+    if(config.account){runtime.user={current:async()=>({id:'test-user',name:'Test colleague'}),profiles:async ids=>ids.map(id=>({id,name:'Test colleague'}))};runtime.db={get:async p=>{log.push(['get',p]);return data.get(p)||null;},list:async p=>{log.push(['list',p]);return [...data].filter(([k])=>k.startsWith(p+'/')).map(([,v])=>structuredClone(v));},set:async(p,value)=>{log.push(['set',p]);if(config.failWrites)throw Error('Test failure');data.set(p,structuredClone(value));},delete:async p=>{log.push(['delete',p]);if(config.failDelete)throw Error('Test delete failure');data.delete(p);}};state.getData=()=>Object.fromEntries(data);}
+    window.SpeakingStudioRuntime=runtime;
+  },config);
+  await page.goto(url);await page.waitForFunction(()=>document.querySelector('[data-action="prepare"]')||document.querySelector('#main h1'));
+  return {page,context};
+}
+async function zeroPrep(page){const range=page.locator('#prep-range');if(await range.count())await range.evaluate(el=>{el.value='0';el.dispatchEvent(new Event('input',{bubbles:true}));});}
+async function typedTake(page,mode='scenario',text='I recommend the revised design. We need approval by Friday to protect the programme. Please confirm the owner today.',duration=12){
+  await page.locator('[data-mode="'+mode+'"]').click();await zeroPrep(page);await page.locator('[data-action="prepare"]').click();await page.locator('#typed-transcript').fill(text);await page.locator('#manual-duration').fill(String(duration));await page.locator('[data-action="finish"]').click();await page.locator('.score-ring').waitFor();
+}
+test('all four typed flows finish, retain session results, and show four charts',async()=>{
+  const {page,context}=await open();
+  for(const mode of ['scenario','articulation','framework','pressure']){await typedTake(page,mode);assert.match(await page.locator('#practice-panel').innerText(),/Typed · estimated delivery/);}
+  await page.locator('[data-page="progress"]').click();assert.equal(await page.locator('tbody tr').count(),4);assert.equal(await page.locator('.chart-grid .panel').count(),4);assert.match(await page.locator('#main').innerText(),/Session progress only/);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('typed pace uses the user supplied spoken duration',async()=>{
+  const {page,context}=await open();await typedTake(page,'scenario',Array(120).fill('word').join(' '),60);assert.match(await page.locator('.metrics-grid').innerText(),/120 WPM/);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('custom prompts are usable and HTML is rendered as inert text',async()=>{
+  const {page,context}=await open();await page.locator('[data-action="custom"]').click();
+  const values={title:'<img src=x onerror="window.injected=true">',role:'Architect',audience:'Client',ask:'Please approve the layout.',stakes:'Issue date is Friday.',constraint:'Lead with the decision.'};
+  for(const [name,value]of Object.entries(values))await page.locator('#custom-form [name="'+name+'"]').fill(value);
+  await page.locator('#custom-form [type="submit"]').click();assert.equal(await page.locator('.scenario-title').innerText(),values.title);assert.equal(await page.evaluate(()=>window.injected),undefined);assert.equal(await page.locator('.scenario-title img').count(),0);await typedTake(page);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('mic unavailable has an explicit fallback and does not start a fake microphone',async()=>{
+  const {page,context}=await open();await page.locator('#mic-nav').click();assert.equal(await page.locator('[data-action="mic-start"]').isDisabled(),true);assert.match(await page.locator('#main').innerText(),/Microphone unavailable/);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('zero score weights are rejected and theme can be changed',async()=>{
+  const {page,context}=await open();await page.locator('.topbar [data-page="settings"]').click();for(const el of await page.locator('[data-weight]').all())await el.fill('0');await page.locator('[data-action="save-weights"]').click();assert.match(await page.locator('#notice').innerText(),/at least one/);await page.locator('#theme-select').selectOption('dark');assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');await page.screenshot({path:path.join(output,'settings-dark.png'),fullPage:true});assert.deepEqual(page.errors,[]);await context.close();
+});
+test('desktop, tablet and mobile have no page overflow',async()=>{
+  const {page,context}=await open();for(const width of [1440,960,768,390,320]){await page.setViewportSize({width,height:1000});const sizes=await page.evaluate(()=>({viewport:innerWidth,body:document.documentElement.scrollWidth,overflow:[...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().right>innerWidth+1).map(el=>({tag:el.tagName,cls:el.className,right:Math.round(el.getBoundingClientRect().right),width:Math.round(el.getBoundingClientRect().width)})).slice(0,18)}));if([1440,390].includes(width))await page.screenshot({path:path.join(output,'practice-'+width+'.png'),fullPage:true});assert.ok(sizes.body<=sizes.viewport+1,'Overflow at '+width+': '+JSON.stringify(sizes));}
+  assert.deepEqual(page.errors,[]);await context.close();
+});
+test('a voice take starts within the click gesture, awaits final words, and calls coach once',async()=>{
+  const {page,context}=await open({voice:true,coach:true,account:true});await page.locator('[data-action="prepare"]').click();await page.locator('[data-action="finish"]').click();await page.locator('#coach-panel').getByText('Your recommendation is easy to follow.').waitFor();
+  const state=await page.evaluate(()=>({starts:__mock.starts,stops:__mock.stops,gesture:__mock.gesture,coachCalls:__mock.coachCalls,request:__mock.lastRequest,log:__mock.log,data:__mock.getData()}));
+  assert.equal(state.starts,1);assert.equal(state.stops,1);assert.deepEqual(state.gesture,[true]);assert.equal(state.coachCalls,1);assert.equal(state.request.cache,false);assert.equal(state.request.modelTier,'default');assert.match(state.request.context.transcript,/Friday/);assert.ok(Object.keys(state.data).some(k=>k.startsWith('data/users/test-user/takes/')));assert.ok(!state.log.some(([op,p])=>op==='set'&&p.startsWith('team/')));
+  await page.screenshot({path:path.join(output,'voice-review.png'),fullPage:true});assert.deepEqual(page.errors,[]);await context.close();
+});
+test('mic check preserves raw words and calibrates the filler measure',async()=>{
+  const {page,context}=await open({voice:true,account:true});await page.locator('#mic-nav').click();await page.locator('[data-action="mic-start"]').click();await page.locator('[data-action="mic-stop"]').click();assert.match(await page.locator('#mic-raw').innerText(),/Um, I recommend/);await page.locator('[data-calibrate="detectable"]').click();await page.locator('[data-action="prepare"]').click();await page.locator('[data-action="finish"]').click();assert.match(await page.locator('.metrics-grid').innerText(),/Fillers/i);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('microphone denial switches to typed once without another permission request',async()=>{
+  const {page,context}=await open({voice:true,voiceError:'not_granted',account:true});await page.locator('[data-action="prepare"]').click();await page.locator('#typed-transcript').waitFor();await page.locator('#typed-transcript').fill('I recommend approval today.');await page.locator('[data-action="finish"]').click();await page.locator('.score-ring').waitFor();await page.locator('[data-action="retry"]').click();await page.locator('[data-action="prepare"]').click();assert.equal(await page.evaluate(()=>__mock.starts),1);assert.equal(await page.locator('#typed-transcript').count(),1);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('coach Stop aborts the request and keeps deterministic results',async()=>{
+  const {page,context}=await open({coach:true,slow:true});await typedTake(page);await page.locator('[data-action="stop-coach"]').click();assert.equal(await page.evaluate(()=>__mock.aborts),1);assert.match(await page.locator('#coach-status').innerText(),/Coaching stopped/);assert.equal(await page.locator('.score-ring').count(),1);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('coach rate limit is explicit and never auto retries',async()=>{
+  const {page,context}=await open({coach:true,coachError:'rate_limited'});await typedTake(page);await page.getByText('The coach is rate limited.',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>__mock.coachCalls),1);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('coach not_granted hides panel and is not requested on the next take',async()=>{
+  const {page,context}=await open({coach:true,coachError:'not_granted'});await typedTake(page);await page.waitForFunction(()=>!document.querySelector('#coach-panel'));await page.locator('[data-action="retry"]').click();await typedTake(page);assert.equal(await page.evaluate(()=>__mock.coachCalls),1);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('malformed coach JSON degrades to local feedback',async()=>{
+  const {page,context}=await open({coach:true,malformed:true});await typedTake(page);await page.getByText('The coach did not return usable feedback.',{exact:false}).waitFor();assert.equal(await page.locator('.score-ring').count(),1);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('team sharing is off by default, writes only an aggregate, and opt out removes it',async()=>{
+  const {page,context}=await open({account:true});await typedTake(page);await page.locator('.topbar [data-page="settings"]').click();assert.equal(await page.locator('#team-optin').isChecked(),false);await page.locator('#team-optin').check();await page.getByText('Your practice rollup is now shared.',{exact:false}).waitFor();
+  const rollup=await page.evaluate(()=>__mock.getData()['team/test-user']);assert.deepEqual(Object.keys(rollup).sort(),['bestScore','id','lastPractised','streak','takes'].sort());assert.equal(rollup.takes,1);assert.equal(rollup.transcript,undefined);await page.locator('#team-optin').uncheck();await page.getByText('Your team rollup has been removed.',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>__mock.getData()['team/test-user']),undefined);
+  const log=await page.evaluate(()=>__mock.log);assert.ok(log.filter(([,p])=>p.startsWith('data/users/')).every(([,p])=>p.startsWith('data/users/test-user/')));assert.deepEqual(page.errors,[]);await context.close();
+});
+test('CSV export produces a real browser download',async()=>{
+  const {page,context}=await open();await typedTake(page);await page.locator('[data-page="progress"]').click();const downloadPromise=page.waitForEvent('download');await page.locator('[data-action="export"]').click();const download=await downloadPromise;assert.match(download.suggestedFilename(),/^speaking-studio-.*\.csv$/);await download.saveAs(path.join(output,'export.csv'));assert.match(fs.readFileSync(path.join(output,'export.csv'),'utf8'),/Words per minute/);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('timer finishes a voice pressure take and includes the final settled phrase',async()=>{
+  const {page,context}=await open({voice:true,account:true});await page.clock.install();await page.locator('[data-mode="pressure"]').click();await page.locator('[data-action="prepare"]').click();await page.clock.runFor(15100);await page.locator('.score-ring').waitFor();await page.locator('summary').filter({hasText:'Read your full transcript'}).click();assert.match(await page.locator('.review-transcript').innerText(),/approval by Friday/);assert.equal(await page.evaluate(()=>__mock.stops),1);assert.deepEqual(page.errors,[]);await context.close();
+});
+test('prep countdown never starts the microphone without a second click',async()=>{
+  const {page,context}=await open({voice:true});await page.clock.install();await page.locator('[data-action="prepare"]').click();await page.clock.runFor(15200);await page.locator('[data-action="start"]').waitFor();assert.equal(await page.evaluate(()=>__mock.starts),0);await page.locator('[data-action="start"]').click();assert.deepEqual(await page.evaluate(()=>__mock.gesture),[true]);await page.locator('[data-action="cancel-take"]').click();assert.deepEqual(page.errors,[]);await context.close();
+});

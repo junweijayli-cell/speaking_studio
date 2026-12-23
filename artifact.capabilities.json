@@ -1,0 +1,13 @@
+{
+  "dictation": {},
+  "tts": {},
+  "sample": {},
+  "user": { "scopes": ["profile"] },
+  "downloads": true,
+  "db": {
+    "rules": [
+      { "path": "team", "read": "view", "write": "owner" },
+      { "path": "team/{self}", "read": "view", "write": "interact" }
+    ]
+  }
+}

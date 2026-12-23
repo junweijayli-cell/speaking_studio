@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="A little practice. A clearer voice. Workplace speaking drills, articulation training and private progress.">
+  <title>Speaking Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23bc502f'/%3E%3Cpath d='M12 25V15m6 15V10m6 16V14m6 9v-6' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./scenarios.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <a href="#main" class="skip-link">Skip to practice</a>
+  <aside class="sidebar">
+    <a class="brand" href="#practice" aria-label="Speaking Studio home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>speaking<span class="brand-second">studio</span></span></a>
+    <p class="sidebar-label">A LITTLE PRACTICE, EVERY DAY</p>
+    <nav aria-label="Main navigation">
+      <button class="nav-button active" data-page="practice"><span aria-hidden="true">◈</span> Practice room <span class="nav-arrow">↗</span></button>
+      <button class="nav-button" data-page="progress"><span aria-hidden="true">▥</span> My progress</button>
+      <button class="nav-button" data-page="team"><span aria-hidden="true">♧</span> Team board</button>
+    </nav>
+    <div class="sidebar-note"><span class="tiny-spark">✳</span><p>Clear speaking is a skill.<br>Make a little room for it.</p><div class="mini-wave" aria-hidden="true"></div></div>
+    <div class="sidebar-bottom"><button class="nav-button" id="mic-nav"><span aria-hidden="true">◉</span> Mic check</button><button class="nav-button" data-page="settings"><span aria-hidden="true">⚙</span> Studio settings</button><div class="profile"><span class="avatar" aria-hidden="true">Y</span><div><strong id="profile-name">Your practice space</strong><small id="profile-state">Session only · history isn’t saved</small></div><span class="status-dot" aria-hidden="true"></span></div></div>
+  </aside>
+  <div class="app-shell">
+    <header class="topbar"><span>YOUR VOICE. WITH INTENTION.</span><div class="top-actions"><span id="capability-label" class="pill">Typed practice</span><button class="icon-button" data-page="settings" aria-label="Studio settings" title="Studio settings">⚙</button><button id="theme-toggle" class="icon-button" aria-label="Change color theme" title="Change color theme">◐</button></div></header>
+    <main id="main" tabindex="-1"></main>
+    <footer class="footer"><span>Small reps. Real confidence.</span><span>Speaking Studio <span aria-hidden="true">↗</span></span></footer>
+  </div>
+  <div id="notice" class="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="custom-dialog" aria-labelledby="custom-title"><form id="custom-form"><div class="section-heading"><span class="eyebrow">MAKE IT YOURS</span><button type="button" class="icon-button" id="close-custom" aria-label="Close">×</button></div><h2 id="custom-title">Bring your next meeting.</h2><label>Prompt title<input name="title" required maxlength="100" placeholder="The conversation you want to get right"></label><div class="form-grid"><label>Your role<input name="role" required maxlength="100"></label><label>Audience<input name="audience" required maxlength="120"></label></div><label>The ask<textarea name="ask" required maxlength="1600" rows="3"></textarea></label><label>What’s at stake<input name="stakes" required maxlength="250"></label><label>Delivery constraint<input name="constraint" required maxlength="160" value="Lead with the decision."></label><div class="form-grid"><label>Speaking budget<select name="duration"><option value="60">60 seconds</option><option value="90">90 seconds</option><option value="120">2 minutes</option></select></label><label>Difficulty<select name="difficulty"><option>Foundations</option><option>Stretch</option><option>Challenge</option></select></label></div><button class="button primary" type="submit">Save my prompt <span>↗</span></button></form></dialog>
+  <noscript><p class="noscript">Speaking Studio needs JavaScript enabled to run practice drills.</p></noscript>
+</body>
+</html>
