@@ -3,6 +3,13 @@
   const SDK_URL='https://js.puter.com/v2/';
   const MODEL='gpt-4.1-mini';
   const error=(code,message)=>Object.assign(new Error(message),{code});
+  function abortable(value,signal){
+    return new Promise((resolve,reject)=>{
+      const stop=()=>reject(new DOMException('Coaching stopped.','AbortError'));
+      if(signal.aborted)stop();else signal.addEventListener('abort',stop,{once:true});
+      Promise.resolve(value).then(result=>{signal.removeEventListener('abort',stop);resolve(result);},err=>{signal.removeEventListener('abort',stop);reject(err);});
+    });
+  }
   function strictSchema(schema){
     const result=JSON.parse(JSON.stringify(schema));
     function visit(s){if(!s||typeof s!=='object')return;if(s.type==='object')s.additionalProperties=false;if(s.properties)Object.values(s.properties).forEach(visit);if(s.items)visit(s.items);}
@@ -32,7 +39,7 @@
       if(s.done)return;s.done=true;clearTimeout(s.restart);clearTimeout(s.startTimeout);clearTimeout(s.stopTimeout);
       if(session===s)session=null;
       s.callbacks.onState?.('stopped');
-      if(!s.started)s.reject(err||error('unavailable','The microphone did not start.'));
+      if(!s.started)s.reject(err||(s.stopping?new DOMException('Microphone start cancelled.','AbortError'):error('unavailable','The microphone did not start.')));
       if(err&&s.started&&!s.stopping)s.callbacks.onError?.(err);
       if(s.stopResolve){if(err)s.stopReject(err);else s.stopResolve();}
     }
@@ -40,7 +47,7 @@
       if(s.done||s.stopping)return;
       const recognition=new Recognition();s.recognition=recognition;s.finalised=new Set();
       recognition.lang=language;recognition.continuous=true;recognition.interimResults=true;recognition.maxAlternatives=1;
-      recognition.onstart=()=>{if(s.done)return;s.running=true;if(!s.started){s.started=true;clearTimeout(s.startTimeout);s.resolve();}s.callbacks.onState?.('listening');};
+      recognition.onstart=()=>{if(s.done||s.recognition!==recognition)return;s.running=true;if(!s.started){s.started=true;clearTimeout(s.startTimeout);s.resolve();}s.callbacks.onState?.('listening');};
       recognition.onresult=event=>{
         if(s.done||s.recognition!==recognition)return;
         let provisional='';
@@ -85,7 +92,7 @@
         s.stopping=true;clearTimeout(s.restart);s.callbacks.onState?.('stopping');
         s.stopPromise=new Promise((resolve,reject)=>{s.stopResolve=resolve;s.stopReject=reject;});
         if(!s.running){try{s.recognition?.abort();}catch{}finish(s);return s.stopPromise;}
-        s.stopTimeout=setTimeout(()=>{try{s.recognition.abort();}catch{}finish(s,error('stop_timeout','The recogniser did not confirm a clean stop.'));},2500);
+        s.stopTimeout=setTimeout(()=>{finish(s,error('stop_timeout','The recogniser did not confirm a clean stop.'));try{s.recognition.abort();}catch{}},2500);
         try{s.recognition.stop();}catch(err){finish(s,error('stop_failed',err.message));}
         return s.stopPromise;
       }
@@ -126,14 +133,16 @@
     coach.json=async function({system,prompt,schema,signal,onText}){
       if(!host.puter?.auth?.isSignedIn())throw error('sign_in_required','Sign in to Puter to request AI feedback.');
       if(signal?.aborted)throw new DOMException('Coaching stopped.','AbortError');
-      const controller=new AbortController();let timedOut=false;
+      const controller=new AbortController();let timedOut=false,streamFinished=false,iterator=null;
       const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});
       const timeout=setTimeout(()=>{timedOut=true;controller.abort();},90000);
       try{
-        const stream=await host.puter.ai.chat([{role:'system',content:system},{role:'user',content:prompt}],{model:MODEL,stream:true,signal:controller.signal,max_tokens:2200,temperature:.3,fallback:false,outputFormat:{type:'json_schema',name:'speaking_coach',strict:true,schema:strictSchema(schema)}});
+        const stream=await abortable(host.puter.ai.chat([{role:'system',content:system},{role:'user',content:prompt}],{model:MODEL,stream:true,signal:controller.signal,max_tokens:2200,temperature:.3,fallback:false,outputFormat:{type:'json_schema',name:'speaking_coach',strict:true,schema:strictSchema(schema)}}),controller.signal);
         let text='';
         if(!stream?.[Symbol.asyncIterator])throw error('invalid_response','Puter did not return a response stream.');
-        for await(const part of stream){
+        iterator=stream[Symbol.asyncIterator]();
+        while(true){
+          const next=await abortable(iterator.next(),controller.signal);if(next.done){streamFinished=true;break;}const part=next.value;
           if(controller.signal.aborted)throw new DOMException('Coaching stopped.','AbortError');
           if(part?.type==='error')throw part;
           if(part?.type==='text'||(!part?.type&&typeof part?.text==='string'))text+=part.text||'';
@@ -149,7 +158,7 @@
         if(controller.signal.aborted)throw new DOMException('Coaching stopped.','AbortError');
         if(['invalid_response','sign_in_required'].includes(err?.code))throw err;
         throw normaliseError(err);
-      }finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort);}
+      }finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort);if(!streamFinished){controller.abort();try{Promise.resolve(iterator?.return?.()).catch(()=>{});}catch{}}}
     };
     return coach;
   }

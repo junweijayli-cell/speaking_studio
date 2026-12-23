@@ -78,3 +78,8 @@ test('CSV quotes newlines, neutralises formula fields and retains transcript',()
 test('weakest dimension routes into a useful drill',()=>{
   const m=C.metrics('I recommend approval.',2);m.subScores.opening=0;const route=C.weakest([{metrics:m}]);assert.equal(route.mode,'pressure');assert.equal(route.dimension,'opening');assert.equal(C.weakest([]).mode,'scenario');
 });
+test('pressure: small secondary text has at least 4.5:1 contrast on light surfaces',()=>{
+  const css=require('node:fs').readFileSync(require.resolve('../styles.css'),'utf8');const color=key=>css.match(new RegExp('--'+key+':(#[0-9a-fA-F]{6})'))[1];
+  const luminance=hex=>hex.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((total,v,i)=>total+v*[.2126,.7152,.0722][i],0);
+  for(const surface of ['bg','paper','sidebar']){const a=luminance(color('muted')),b=luminance(color(surface)),ratio=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);assert.ok(ratio>=4.5,surface+' contrast '+ratio.toFixed(2)+':1');}
+});

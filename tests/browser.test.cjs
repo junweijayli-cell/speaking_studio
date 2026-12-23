@@ -99,6 +99,7 @@ async function openNative(config={}){
   const context=await browser.newContext({viewport:{width:1440,height:1050}}),page=await context.newPage();page.errors=[];page.on('pageerror',e=>page.errors.push(e.message));
   await page.addInitScript(config=>{
     window.__native={starts:0,stops:0,gesture:[],instances:[]};
+    window.__timers=new Set();const originalSetInterval=window.setInterval.bind(window),originalClearInterval=window.clearInterval.bind(window);window.setInterval=(...args)=>{const handle=originalSetInterval(...args);__timers.add(handle);return handle;};window.clearInterval=handle=>{__timers.delete(handle);return originalClearInterval(handle);};
     if(config.voice){
       class Recognition{
         constructor(){this.results=[];window.__native.instances.push(this);}
@@ -110,11 +111,13 @@ async function openNative(config={}){
     }else{window.SpeechRecognition=undefined;window.webkitSpeechRecognition=undefined;}
     window.__ai={calls:0,signIns:0,signInGesture:[],aborts:0,loads:0};
   },config);
-  await page.route('https://js.puter.com/v2/',async route=>{
+  let sdkAttempts=0;await page.route('https://js.puter.com/v2/',async route=>{
+    if(config.failSDKOnce&&++sdkAttempts===1){await route.abort('internetdisconnected');return;}
     const fixture=function(config){
       __ai.loads++;let signedIn=!!config.signedIn;
       const reply={verdict:'Your recommendation is clear and specific.',strongest_line:'I recommend approval today.',fixes:['Give one concrete benefit.'],rewritten_opening:'Approve the revised design today to protect the programme.',beat_map:[],followups:['Who approves the design?','What changes if approval is delayed?','What is the cost impact?'],next_drill:'Repeat the answer in thirty seconds.',scores:{clarity:86,structure:80,concision:84,confidence:80}};
-      window.puter={auth:{isSignedIn:()=>signedIn,signIn(){__ai.signIns++;__ai.signInGesture.push(navigator.userActivation.isActive);if(config.cancelSignIn)return Promise.reject({error:'auth_window_closed'});signedIn=true;return Promise.resolve({});},async signOut(){signedIn=false;}},ai:{async chat(messages,options){__ai.calls++;__ai.lastRequest={messages,model:options.model,stream:options.stream,max_tokens:options.max_tokens,outputFormat:options.outputFormat,fallback:options.fallback};if(config.aiError)throw {code:config.aiError};if(config.slowAI)return new Promise((ok,no)=>options.signal.addEventListener('abort',()=>{__ai.aborts++;no(new DOMException('Stopped','AbortError'));}));return (async function*(){const text=JSON.stringify(reply);for(let i=0;i<text.length;i+=40){if(options.signal.aborted)throw new DOMException('Stopped','AbortError');yield {type:'text',text:text.slice(i,i+40)};await new Promise(resolve=>setTimeout(resolve,2));}})();}}};
+      Object.defineProperty(reply,'strongest_line',{get(){return config.forgedQuote?'This sentence was never spoken by the user.':JSON.parse(__ai.lastRequest.messages[1].content).metrics.opening.first;},enumerable:true});
+      window.puter={auth:{isSignedIn:()=>signedIn,signIn(){__ai.signIns++;__ai.signInGesture.push(navigator.userActivation.isActive);if(config.popupBlocked)return Promise.reject({error:'popup_blocked'});if(config.cancelSignIn)return Promise.reject({error:'auth_window_closed'});signedIn=true;return Promise.resolve({});},async signOut(){signedIn=false;}},ai:{async chat(messages,options){__ai.calls++;__ai.lastRequest={messages,model:options.model,stream:options.stream,max_tokens:options.max_tokens,outputFormat:options.outputFormat,fallback:options.fallback};if(config.aiError)throw {code:config.aiError};if(config.slowAI)return new Promise((ok,no)=>{if(!config.ignoreAbort)options.signal.addEventListener('abort',()=>{__ai.aborts++;no(new DOMException('Stopped','AbortError'));});});return (async function*(){const text=JSON.stringify(reply);for(let i=0;i<text.length;i+=40){if(options.signal.aborted)throw new DOMException('Stopped','AbortError');yield {type:'text',text:text.slice(i,i+40)};await new Promise(resolve=>setTimeout(resolve,2));}})();}}};
     };
     await route.fulfill({contentType:'text/javascript',body:'('+fixture.toString()+')('+JSON.stringify(config)+');'});
   });
@@ -148,4 +151,52 @@ test('speaking time waits for browser permission and listening to begin',async()
 });
 test('Puter setup, review and settings fit mobile widths',async()=>{
   const {page,context}=await openNative();await page.setViewportSize({width:320,height:900});await typedTake(page);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.locator('.topbar [data-page="settings"]').click();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.screenshot({path:path.join(output,'puter-settings-mobile.png'),fullPage:true});assert.deepEqual(page.errors,[]);await context.close();
+});
+test('pressure: logo returns from progress to the practice room',async()=>{
+  const {page,context}=await openNative();try{await page.locator('[data-page="progress"]').click();await page.locator('.brand').click();assert.equal(await page.locator('[data-action="prepare"]').count(),1);assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: discarding before microphone permission keeps the next take usable',async()=>{
+  const {page,context}=await openNative({voice:true,delayedStart:true});try{await zeroPrep(page);await page.locator('[data-action="prepare"]').click();await page.locator('[data-action="cancel-take"]').click();assert.equal(await page.locator('#capability-label').innerText(),'Microphone ready');await page.locator('[data-action="prepare"]').click();assert.equal(await page.evaluate(()=>__native.starts),2);assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: cancelling a pending mic check does not disable the microphone',async()=>{
+  const {page,context}=await openNative({voice:true,delayedStart:true});try{await page.locator('#mic-nav').click();await page.locator('[data-action="mic-start"]').click();await page.locator('[data-action="mic-stop"]').click();assert.equal(await page.locator('[data-action="mic-start"]').isEnabled(),true);assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: long custom prompt fields wrap instead of being clipped on mobile',async()=>{
+  const {page,context}=await open();try{await page.setViewportSize({width:320,height:900});await page.locator('[data-action="custom"]').click();const fields={title:'A'.repeat(100),role:'R'.repeat(100),audience:'U'.repeat(120),ask:'C'.repeat(1600),stakes:'S'.repeat(250),constraint:'D'.repeat(160)};for(const [name,value]of Object.entries(fields))await page.locator('#custom-form [name="'+name+'"]').fill(value);await page.locator('#custom-form [type="submit"]').click();const overflowing=await page.locator('.brief-body').evaluate(el=>[...el.querySelectorAll('h2,p,dd,.brief-ask,.constraint')].filter(x=>x.scrollWidth>x.clientWidth+2).map(x=>x.className||x.tagName));assert.deepEqual(overflowing,[]);assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: connecting the coach does not erase unsaved score weights',async()=>{
+  const {page,context}=await openNative();try{await page.locator('.topbar [data-page="settings"]').click();await page.locator('[data-weight="pace"]').fill('7');await page.locator('[data-action="ai-load"]').click();await page.locator('[data-action="ai-sign-in"]').waitFor();assert.equal(await page.locator('[data-weight="pace"]').inputValue(),'7');assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: blank text and invalid durations stay editable without creating a take',async()=>{
+  const {page,context}=await openNative();try{await zeroPrep(page);await page.locator('[data-action="prepare"]').click();await page.locator('#typed-transcript').fill('   ');await page.locator('[data-action="finish"]').click();assert.equal(await page.locator('.score-ring').count(),0);await page.locator('#typed-transcript').fill('I recommend approval.');for(const duration of ['0','-1','3601']){await page.locator('#manual-duration').fill(duration);await page.locator('[data-action="finish"]').click();assert.equal(await page.locator('.score-ring').count(),0);}await page.locator('#manual-duration').fill('15');await page.locator('[data-action="finish"]').click();await page.locator('.score-ring').waitFor();assert.equal(await page.evaluate(()=>__ai.calls),0);assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: maximum-length articulation transcript completes without freezing',async()=>{
+  const {page,context}=await openNative();try{await typedTake(page,'articulation','stakeholder '.repeat(1000),300);assert.match(await page.locator('.score-header').innerText(),/1000 words/);await page.setViewportSize({width:320,height:900});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: rapid Finish clicks create one take and stop the microphone once',async()=>{
+  const {page,context}=await openNative({voice:true});try{await zeroPrep(page);await page.locator('[data-action="prepare"]').click();await page.locator('[data-action="finish"]').evaluate(el=>{el.dispatchEvent(new MouseEvent('click',{bubbles:true}));el.dispatchEvent(new MouseEvent('click',{bubbles:true}));});await page.locator('.score-ring').waitFor();assert.equal(await page.evaluate(()=>__native.stops),1);await page.locator('[data-page="progress"]').click();assert.equal(await page.locator('tbody tr').count(),1);assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: twenty successive takes leave no practice timers running',async()=>{
+  const {page,context}=await openNative();try{for(let i=0;i<20;i++)await typedTake(page,['scenario','articulation','framework','pressure'][i%4]);await page.locator('[data-page="progress"]').click();assert.equal(await page.locator('tbody tr').count(),20);assert.equal(await page.evaluate(()=>__timers.size),0);assert.equal(await page.evaluate(()=>__ai.calls),0);assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: blocked SDK download can be retried without reloading or losing results',async()=>{
+  const {page,context}=await openNative({failSDKOnce:true});try{await typedTake(page);await page.locator('[data-action="ai-load"]').click();await page.getByText('Puter could not load.',{exact:false}).first().waitFor();await page.locator('[data-action="ai-load"]').click();await page.locator('[data-action="ai-sign-in"]').waitFor();assert.equal(await page.locator('.score-ring').count(),1);assert.equal(await page.evaluate(()=>__ai.calls),0);assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: blocked sign-in popup leaves a usable retry button',async()=>{
+  const {page,context}=await openNative({popupBlocked:true});try{await typedTake(page);await page.locator('[data-action="ai-load"]').click();await page.locator('[data-action="ai-sign-in"]').click();await page.getByText('Allow the Puter sign-in popup,',{exact:false}).first().waitFor();assert.equal(await page.locator('[data-action="ai-sign-in"]').isEnabled(),true);assert.equal(await page.evaluate(()=>__ai.calls),0);assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: a nonresponsive AI SDK is bounded by the ninety-second deadline',async()=>{
+  const {page,context}=await openNative({slowAI:true,ignoreAbort:true});try{await connectNativeCoach(page);await page.clock.install();await typedTake(page);await page.locator('[data-action="get-coaching"]').click();await page.clock.runFor(90100);await page.getByText('Coaching took too long.',{exact:false}).waitFor();assert.equal(await page.locator('[data-action="stop-coach"]').count(),0);assert.equal(await page.locator('.score-ring').count(),1);assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: an old aborted request cannot overwrite a newer take status',async()=>{
+  const {page,context}=await openNative({slowAI:true,ignoreAbort:true});try{await connectNativeCoach(page);await typedTake(page);await page.locator('[data-action="get-coaching"]').click();await page.locator('[data-page="progress"]').click();await page.locator('[data-page="practice"]').click();await page.locator('[data-action="retry"]').click();await typedTake(page);await page.locator('[data-action="get-coaching"]').click();assert.match(await page.locator('#coach-status').innerText(),/Reading your answer/);assert.equal(await page.evaluate(()=>__ai.calls),2);await page.locator('[data-action="stop-coach"]').click();assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: Finish before microphone permission does not save an empty scored take',async()=>{
+  const {page,context}=await openNative({voice:true,delayedStart:true});try{await zeroPrep(page);await page.locator('[data-action="prepare"]').click();await page.locator('[data-action="finish"]').click();assert.equal(await page.locator('.score-ring').count(),0);assert.match(await page.locator('#notice').innerText(),/not started listening/);await page.locator('[data-action="cancel-take"]').click();assert.equal(await page.locator('#capability-label').innerText(),'Microphone ready');assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: keyboard mode navigation keeps the selected tab and focus aligned',async()=>{
+  const {page,context}=await openNative();try{await page.locator('[data-mode="scenario"]').focus();for(let i=0;i<12;i++){await page.keyboard.press('ArrowRight');assert.equal(await page.locator('[role="tab"][aria-selected="true"]').getAttribute('data-mode'),['articulation','framework','pressure','scenario'][i%4]);}await page.keyboard.press('End');assert.equal(await page.locator('[role="tab"][aria-selected="true"]').getAttribute('data-mode'),'pressure');assert.deepEqual(page.errors,[]);}finally{await context.close();}
+});
+test('pressure: AI cannot attribute an invented quote to the speaker',async()=>{
+  const {page,context}=await openNative({forgedQuote:true});try{await connectNativeCoach(page);await typedTake(page);await page.locator('[data-action="get-coaching"]').click();await page.waitForFunction(()=>!document.querySelector('[data-action="stop-coach"]'));assert.ok(!(await page.locator('#coach-panel').innerText()).includes('This sentence was never spoken by the user.'));assert.match(await page.locator('#coach-status').innerText(),/usable feedback/);assert.equal(await page.locator('.score-ring').count(),1);assert.deepEqual(page.errors,[]);}finally{await context.close();}
 });

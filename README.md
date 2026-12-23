@@ -52,6 +52,8 @@ Run `npm run build` to regenerate `docs/`. Commit source and generated assets, t
 
 ## Verification
 
-`npm test` runs 36 core/adapter tests on Node 22.8+. `npm run test:browser` runs 25 Playwright integration tests in Edge. Set `NODE_PATH` to an existing Playwright directory, or install it as a development dependency; `STUDIO_BROWSER=chrome` selects Chrome.
+`npm test` runs 39 core/adapter tests on Node 22.8+. `npm run test:browser` runs 41 Playwright integration tests in Edge. Set `NODE_PATH` to an existing Playwright directory, or install it as a development dependency; `STUDIO_BROWSER=chrome` selects Chrome.
+
+The pressure-test pass reproduced and fixed seven problems. See [PRESSURE-TEST-REPORT.md](PRESSURE-TEST-REPORT.md) for findings, regression checks and remaining verification limits.
 
 Automated tests simulate speech and Puter account/model responses; they do not record your microphone or spend credits. The real official SDK load was also checked without sign-in or inference. See [VERIFICATION.md](VERIFICATION.md) for limits.

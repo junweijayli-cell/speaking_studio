@@ -203,6 +203,7 @@
     $$('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===S.page));
     $('#mic-nav').classList.toggle('active',S.page==='mic');
     $('#main').innerHTML=S.page==='progress'?progress():S.page==='settings'?settings():S.page==='mic'?micView():S.page==='team'?team():practice();
+    if(S.page==='settings'&&S.weightDraft)$$('[data-weight]').forEach(el=>{if(Object.hasOwn(S.weightDraft,el.dataset.weight))el.value=S.weightDraft[el.dataset.weight];});
     if(S.page==='settings'&&manualCoach()){
       const card=document.createElement('section');card.className='panel settings-card';card.innerHTML='<h3 style="margin-bottom:16px">AI coaching with Puter</h3>'+coachSetup();$('#main .stack').prepend(card);
     }
@@ -269,7 +270,7 @@
     if(t.input==='voice'){
       try{promise=S.runtime.dictation.start({onState:stateLabel,onError:err=>{if(S.take===t&&!t.finishing)voiceError(err);},onPartial:v=>{if(S.take!==t)return;t.partial=transcriptPayload(v);updateTranscript();},onFinal:v=>{if(S.take!==t)return;const text=transcriptPayload(v);if(!text)return;t.segments.push({text,at:performance.now()-t.startedAt});t.transcript+=(t.transcript?' ':'')+text;t.partial='';updateTranscript();}});}catch(err){voiceError(err);}
     }
-    render();if(t.input==='voice'&&t.micState)stateLabel(t.micState);if(promise)Promise.resolve(promise).catch(err=>{if(S.take===t)voiceError(err);});
+    render();if(t.input==='voice'&&t.micState)stateLabel(t.micState);if(promise)Promise.resolve(promise).catch(err=>{if(S.take===t&&!t.finishing&&err?.name!=='AbortError')voiceError(err);});
     t.readyToFinish=true;
     S.interval=setInterval(tick,150);tick();
   }
@@ -294,6 +295,7 @@
   async function stopDictation(){if(S.runtime?.dictation?.stop)await S.runtime.dictation.stop();}
   async function finishTake(){
     const t=S.take;if(!t||S.machine.state!=='speaking'||t.finishing)return;
+    if(t.input==='voice'&&S.runtime?.kind==='browser'&&!t.voiceStarted){notice('The microphone has not started listening yet. Allow access or discard this take.');return;}
     if(t.input==='typed'){
       const duration=Number($('#manual-duration')?.value),text=$('#typed-transcript')?.value||'';
       if(!text.trim()){notice('Add your transcript before reviewing.');$('#typed-transcript')?.focus();return;}
@@ -327,6 +329,8 @@
   function validateCoach(result,t){
     const c=typeof result==='string'?JSON.parse(result):result?.data??result;
     if(!c||!['verdict','strongest_line','rewritten_opening','next_drill'].every(k=>typeof c[k]==='string')||!Array.isArray(c.fixes)||!c.fixes.every(x=>typeof x==='string')||!Array.isArray(c.followups)||c.followups.length!==3||!c.followups.every(x=>typeof x==='string')||!Array.isArray(c.beat_map)||!c.beat_map.every(b=>b&&typeof b.beat==='string'&&typeof b.covered==='boolean'&&(b.seconds===null||Number.isFinite(b.seconds))&&(b.order===null||Number.isFinite(b.order))&&typeof b.evidence==='string')||!c.scores||!['clarity','structure','concision','confidence'].every(k=>Number.isFinite(c.scores[k])&&c.scores[k]>=0&&c.scores[k]<=100))throw new Error('Malformed coach response');
+    const quote=tokens(c.strongest_line).join(' '),spoken=' '+tokens(t.transcript).join(' ')+' ';
+    if(!quote||!spoken.includes(' '+quote+' '))throw new Error('The coach attributed words that are absent from the transcript.');
     c.fixes=c.fixes.slice(0,3);if(t.input==='typed'||t.segments.length<2)c.beat_map.forEach(b=>b.seconds=null);return c;
   }
   async function runCoach(t){
@@ -339,6 +343,7 @@
       if(controller.signal.aborted||S.review!==t)return;
       t.coach=validateCoach(response,t);S.coachMessage='';saveTake(t);
     }catch(err){
+      if(S.coachAbort!==controller)return;
       const code=err?.code||err?.name;
       if(controller.signal.aborted||code==='AbortError')S.coachMessage='Coaching stopped. Your local feedback is ready.';
       else if(['not_granted','sampling_disabled'].includes(code)){S.coachAllowed=false;notice('AI coaching is unavailable for this session. Your local feedback and drills are ready.');}
@@ -357,7 +362,7 @@
     if(!S.voice||S.mic)return;
     S.mic=true;S.micListening=false;S.micRaw='';S.micParts=[];S.micPartial='';S.micStartAt=performance.now();S.elapsed=0;
     const output=()=>{S.micRaw=S.micParts.join(' ')+(S.micPartial?' '+S.micPartial:'');if($('#mic-raw'))$('#mic-raw').textContent=S.micRaw;};
-    try{const p=S.runtime.dictation.start({onState:state=>{if(S.runtime?.kind==='browser'&&(state==='listening'||state==='recording')&&!S.micListening){S.micListening=true;S.micStartAt=performance.now();}},onError:err=>voiceError(err,true),onPartial:v=>{if(!S.mic)return;S.micPartial=transcriptPayload(v);output();},onFinal:v=>{if(!S.mic)return;S.micParts.push(transcriptPayload(v));S.micPartial='';output();}});Promise.resolve(p).catch(err=>voiceError(err,true));}catch(err){voiceError(err,true);return;}
+    try{const p=S.runtime.dictation.start({onState:state=>{if(S.runtime?.kind==='browser'&&(state==='listening'||state==='recording')&&!S.micListening){S.micListening=true;S.micStartAt=performance.now();}},onError:err=>{if(S.mic&&!S.micStopping)voiceError(err,true);},onPartial:v=>{if(!S.mic)return;S.micPartial=transcriptPayload(v);output();},onFinal:v=>{if(!S.mic)return;S.micParts.push(transcriptPayload(v));S.micPartial='';output();}});Promise.resolve(p).catch(err=>{if(S.mic&&!S.micStopping&&err?.name!=='AbortError')voiceError(err,true);});}catch(err){voiceError(err,true);return;}
     render();S.interval=setInterval(()=>{if(S.runtime?.kind==='browser'&&!S.micListening)return;S.elapsed=(performance.now()-S.micStartAt)/1000;if($('#mic-clock'))$('#mic-clock').textContent=fmt(Math.ceil(20-S.elapsed));if(S.elapsed>=20)micStop();},150);
   }
   async function micStop(){if(!S.mic||S.micStopping)return;S.micStopping=true;clearTimer();try{await stopDictation();}catch{notice('The host could not confirm microphone stop.');}S.mic=false;S.micStopping=false;S.micRaw=S.micParts.join(' ');render();}
@@ -433,8 +438,8 @@
     else if(action==='get-coaching'){if(S.review&&!S.coachBusy)runCoach(S.review);}
     else if(action==='export')exportHistory();
     else if(action==='route-drill'){const route=weakest(S.takes);resetBrief();S.mode=route.mode;S.page='practice';render();}
-    else if(action==='reset-weights'){S.settings.weights={...D.defaultWeights};saveSettings();render();notice('Default weights restored for future takes.');}
-    else if(action==='save-weights'){const values=Object.fromEntries($$('[data-weight]').map(x=>[x.dataset.weight,Number(x.value)]));if(Object.values(values).some(v=>!Number.isFinite(v)||v<0||v>100)||sum(values)===0){notice('Use weights from 0 to 100, with at least one greater than zero.');return;}S.settings.weights=values;saveSettings();notice('Weights saved for future takes.');}
+    else if(action==='reset-weights'){S.weightDraft=null;S.settings.weights={...D.defaultWeights};saveSettings();render();notice('Default weights restored for future takes.');}
+    else if(action==='save-weights'){const values=Object.fromEntries($$('[data-weight]').map(x=>[x.dataset.weight,Number(x.value)]));if(Object.values(values).some(v=>!Number.isFinite(v)||v<0||v>100)||sum(values)===0){notice('Use weights from 0 to 100, with at least one greater than zero.');return;}S.weightDraft=null;S.settings.weights=values;saveSettings();notice('Weights saved for future takes.');}
     else if(action==='refresh-team')loadTeam();
     else if(action==='clear-session'){if(cloudReady()){notice('Account history is retained. Export your results to keep a copy.');return;}S.takes=[];S.review=null;resetBrief();render();notice('Session takes cleared.');}
     else if(action==='remove-team')toggleTeam(false);
@@ -457,9 +462,10 @@
     const keys=Object.keys(modeNames),current=keys.indexOf(tab.dataset.mode),index=event.key==='Home'?0:event.key==='End'?keys.length-1:(current+(event.key==='ArrowRight'?1:-1)+keys.length)%keys.length;
     const button=$('[data-mode="'+keys[index]+'"]');button.click();$('[data-mode="'+keys[index]+'"]')?.focus();
   });
-  document.addEventListener('input',event=>{const el=event.target;if(el.id==='prep-range'){S.settings.prep=Number(el.value);$('#prep-value').textContent=el.value+'s';$('#impromptu-label').textContent=el.value==='0'?'· impromptu':'';}if(el.id==='typed-transcript')tick();});
+  document.addEventListener('input',event=>{const el=event.target;if(el.dataset.weight){S.weightDraft=Object.fromEntries($$('[data-weight]').map(input=>[input.dataset.weight,input.value]));}if(el.id==='prep-range'){S.settings.prep=Number(el.value);$('#prep-value').textContent=el.value+'s';$('#impromptu-label').textContent=el.value==='0'?'· impromptu':'';}if(el.id==='typed-transcript')tick();});
   $('#theme-toggle').addEventListener('click',()=>{const dark=getComputedStyle(document.documentElement).colorScheme==='dark';S.settings.theme=dark?'light':'dark';applyTheme();saveSettings();});
   $('#mic-nav').addEventListener('click',()=>navigate('mic'));
+  $('.brand').addEventListener('click',event=>{event.preventDefault();navigate('practice');});
   $('#profile-name').parentElement.parentElement.addEventListener('click',()=>navigate('settings'));
   $('#close-custom').addEventListener('click',()=>$('#custom-dialog').close());
   $('#custom-form').addEventListener('submit',event=>{

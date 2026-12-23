@@ -69,3 +69,15 @@ test('Puter errors distinguish quota, rate limits, authentication and cancelled 
 test('malformed AI output is rejected, not replaced with invented coach feedback',()=>{
   assert.throws(()=>R.parseReply('{broken'),{code:'invalid_response'});assert.deepEqual(R.parseReply('```json\n{"verdict":"Fine"}\n```'),{verdict:'Fine'});
 });
+test('pressure: Stop settles even if the SDK ignores its abort signal',async()=>{
+  let rejectSDK;const host={puter:{auth:{isSignedIn:()=>true},ai:{chat:()=>new Promise((ok,no)=>rejectSDK=no)}}};
+  const controller=new AbortController(),pending=R.createCoach(host).json({system:'',prompt:'',schema:{},signal:controller.signal});controller.abort();
+  const outcome=await Promise.race([pending.then(()=> 'resolved',e=>e.name),new Promise(ok=>setTimeout(()=>ok('still pending'),40))]);
+  rejectSDK(new DOMException('Cleanup','AbortError'));await pending.catch(()=>{});assert.equal(outcome,'AbortError');
+});
+test('pressure: Stop settles while an SDK stream stops yielding',async()=>{
+  let rejectRead;const host={puter:{auth:{isSignedIn:()=>true},ai:{async chat(){return {[Symbol.asyncIterator](){return {next:()=>new Promise((ok,no)=>rejectRead=no)}}};}}}};
+  const controller=new AbortController(),pending=R.createCoach(host).json({system:'',prompt:'',schema:{},signal:controller.signal});await Promise.resolve();await Promise.resolve();controller.abort();
+  const outcome=await Promise.race([pending.then(()=> 'resolved',e=>e.name),new Promise(ok=>setTimeout(()=>ok('still pending'),40))]);
+  rejectRead(new DOMException('Cleanup','AbortError'));await pending.catch(()=>{});assert.equal(outcome,'AbortError');
+});

@@ -3,8 +3,8 @@
 ## Passed
 
 - JavaScript syntax checks.
-- 36 core and adapter tests: scenarios, metrics, alignment, weights, state, CSV, streaks, speech lifecycle, Puter requests and error handling.
-- 25 browser integration tests in temporary headless Edge profiles.
+- 39 core and adapter tests: scenarios, metrics, alignment, weights, state, CSV, streaks, speech lifecycle, Puter requests and error handling.
+- 41 browser integration tests in temporary headless Edge profiles.
 - All four typed modes, session progress and CSV downloads.
 - The real official Puter v2 SDK loads through the preview server CSP with no browser errors, reports signed-out status, and makes no inference request in this check.
 - Responsive practice at 320, 390, 768, 960 and 1440 pixels. Puter setup and review also fit 320 pixels.
@@ -30,6 +30,19 @@
 - Stop aborts the SDK request.
 - Quota, rate-limit, sign-in and invalid-response errors preserve deterministic feedback.
 - Optional host-bridge compatibility, private account paths and aggregate-only team records remain covered by regression tests.
+
+## Pressure-test fixes verified
+
+- Cancelling a take or mic check before permission is granted preserves microphone availability for another attempt.
+- Stop and the 90-second deadline settle pending AI work even if the SDK fails to respond to abort; stale work cannot overwrite the next take's status.
+- AI feedback is rejected if its attributed strongest line does not occur in the transcript.
+- Maximum-length custom fields wrap at 320 pixels; a 12,000-character articulation transcript completes successfully.
+- Twenty successive takes across all four modes leave no practice intervals running. Rapid Finish clicks save one take.
+- Blocked SDK loads and sign-in popups recover without reloading or losing results.
+- Unsaved weight edits survive coach connection updates; the logo returns to practice.
+- Secondary text contrast is 4.77:1 or higher on the three light-theme surfaces.
+
+Full findings: [PRESSURE-TEST-REPORT.md](PRESSURE-TEST-REPORT.md).
 
 ## Requires the user's permission and account
 
